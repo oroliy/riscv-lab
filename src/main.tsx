@@ -32,9 +32,21 @@ function Guide({ close }: { close: () => void }) {
         </p>
         <h3>编辑程序</h3>
         <p>
-          输入 RV32I 或 M 指令。支持标签与 NOP、MV、NOT、NEG、J、JR、RET、BEQZ、BNEZ 和 12 位有符号立即数的
-          LI。单条模拟会替换当前程序。程序起始 PC 为 0，分支偏移以字节计。
+          在指令速查中选择「仅看可模拟」，可查看流水线支持的扩展。压缩指令占 2
+          字节，可以和普通指令混排。支持标签与 NOP、MV、NOT、NEG、J、JR、RET、BEQZ、BNEZ 和 12
+          位有符号立即数的 LI。单条模拟会替换当前程序。程序起始 PC 为 0，分支偏移以字节计。
         </p>
+        <h3>扩展与寄存器</h3>
+        <p>
+          在示例菜单中选择原子读改写、浮点乘加或向量逐元素加法。寄存器表可切换整数、浮点、向量与
+          CSR。浮点寄存器 fN 初始为单精度 N，向量各元素初始为零。
+        </p>
+        <p>
+          流水线采用单核模型，原子指令演示内存更新与保留集，不模拟多核同步。浮点运算默认就近舍入、偶数优先，不记录异常标志。向量采用
+          e32、m1，VLEN 为 128 位，默认 vl = 4。使用 v0.t 时按 v0 的低位筛选元素，未选中和超出 vl
+          的位置保留原值。CSR 可访问 mscratch、sscratch 和基础只读计数器。
+        </p>
+        <p>部分扩展和 RV64 专属指令只提供速查与编解码。在详情页可查看支持范围。</p>
         <h3>模型假设</h3>
         <p>
           这是单发射、顺序执行的教学模型。每级一拍，乘除法也占一拍。指令与数据存储分离，寄存器先写后读，存储指令的数据在
@@ -59,6 +71,12 @@ function Guide({ close }: { close: () => void }) {
       </div>
     </Modal>
   )
+}
+// Only branch and jump labels need resolution when leaving the program.
+// Other instructions may share a word with a different mnemonic (ORI / PREFETCH.I).
+function standalone(inst: Inst) {
+  const { fmt } = (inst.expanded ?? inst).d
+  return fmt === 'B' || fmt === 'J' ? decode(inst.word) : inst
 }
 function App() {
   const [tab, select] = useState(current)
@@ -106,7 +124,7 @@ function App() {
     seek(0)
   }
   const run = (inst: Inst) => {
-    edit(decode(inst.word).text)
+    edit(standalone(inst).text)
     change('pipeline')
     show(null)
     window.scrollTo(0, 0)
@@ -181,8 +199,8 @@ function App() {
           <Converter init={input} run={run} />
         ) : (
           <Registers
-            regs={sim.frames[cycle].regs}
-            previous={sim.frames[cycle - 1]?.regs}
+            frame={sim.frames[cycle]}
+            previous={sim.frames[cycle - 1]}
             index={cycle}
             back={() => change('pipeline')}
           />
@@ -194,7 +212,7 @@ function App() {
           close={() => show(null)}
           run={() => run(info)}
           convert={() => {
-            setInput(decode(info.word))
+            setInput(standalone(info))
             show(null)
             change('codec')
           }}

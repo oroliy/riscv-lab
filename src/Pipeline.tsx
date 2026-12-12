@@ -19,6 +19,7 @@ import {
   SquarePen,
   Zap,
 } from 'lucide-react'
+import { regName } from './extensions/execute'
 import { hex, type Inst } from './isa'
 import { parseProgram, presets, read, stages, type Simulation } from './cpu'
 import { Chip } from './Chip'
@@ -48,7 +49,7 @@ function Editor({ code, edit, close }: { code: string; edit: (s: string) => void
   }
   return (
     <Modal title="编辑指令" close={close}>
-      <p>每行一条 RV32IM 指令，最多 32 条。可使用 ABI 寄存器名、标签和 # 注释。</p>
+      <p>每行一条指令，最多 32 条。支持 RV32、压缩指令和部分向量指令。可使用 ABI 寄存器名、标签和 # 注释。</p>
       <textarea
         spellCheck="false"
         aria-label="汇编程序"
@@ -116,7 +117,7 @@ function Timing({
   }, [index, sim])
   return (
     <div className={'table-wrap' + (expanded ? ' expanded' : '')} ref={box}>
-      <table className="timing">
+      <table className={rows.some((r) => r.inst.text.length > 19) ? 'timing long-program' : 'timing'}>
         <thead>
           <tr>
             <th>
@@ -137,7 +138,10 @@ function Timing({
           {rows.map(({ inst, flushed }, r) => (
             <tr key={r}>
               <th className={flushed ? 'flushed' : ''}>
-                <button title={flushed ? '已冲刷 · 查看指令' : '查看指令详情'} onClick={() => showInst(inst)}>
+                <button
+                  title={(flushed ? '已冲刷 · ' : '') + inst.text + ' · 查看指令详情'}
+                  onClick={() => showInst(inst)}
+                >
                   <span>{String(r + 1).padStart(2, '0')}</span>
                   <Assembly text={inst.text} />
                 </button>
@@ -230,7 +234,7 @@ function StageInfo({
 function Status({ sim, index, openRegs }: { sim: Simulation; index: number; openRegs: () => void }) {
   const f = sim.frames[index]
   const mem = sim.rows[f.slots[3]]
-  const address = mem && [3, 35].includes(mem.inst.d.opcode) ? mem.addr : 0
+  const address = mem && [3, 35, 7, 39, 47].includes((mem.inst.expanded || mem.inst).d.opcode) ? mem.addr : 0
   return (
     <section className="panel status">
       <div className="heading">
@@ -369,7 +373,10 @@ export function Pipeline({
     <>
       <div className="page-heading">
         <h1>
-          五级流水线模拟器<span className="badge">RV32IM</span>
+          五级流水线模拟器
+          <span className="badge">
+            RV32 · {Array.from(new Set(sim.rows.map((r) => r.inst.d.ext))).join(' / ')}
+          </span>
         </h1>
         <div className="actions">
           <Dropdown
@@ -415,7 +422,7 @@ export function Pipeline({
                     className={'bypass from-' + stage + (frame.forward.length > 1 ? ' double' : '')}
                     title={signal.detail}
                   >
-                    <b>前递 x{signal.reg}</b>
+                    <b>前递 {regName(signal.reg)}</b>
                   </span>
                 )}
                 <div className="stage-label">
@@ -423,7 +430,12 @@ export function Pipeline({
                   {label}
                 </div>
                 <Chip stage={stage} />
-                <div className={'ins' + (state ? ' special' : '')} key={row ? frame.slots[stage] : -1}>
+                <div
+                  className={
+                    'ins' + (state ? ' special' : '') + (row && row.inst.text.length > 22 ? ' long-line' : '')
+                  }
+                  key={row ? frame.slots[stage] : -1}
+                >
                   {state && <small>{state}</small>}
                   {row ? <Assembly text={row.inst.text} /> : !state ? '空闲' : null}
                 </div>

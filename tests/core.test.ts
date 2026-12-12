@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { all, assemble, decode, example, fields, hex, syntax } from '../src/isa.ts'
 import { parseProgram, presets, read, simulate } from '../src/cpu.ts'
 
-test('every RV32IM example round-trips and covers bits 31–0 exactly once', () => {
-  assert.equal(all.length, 48)
+test('each instruction example round-trips and covers every field once', () => {
+  assert.equal(all.length, 875)
+  assert.equal(new Set(all.map((d) => d.name)).size, all.length)
   for (const d of all) {
     const inst = assemble(example(d))
     assert.equal(decode(inst.word).d.name, d.name)
@@ -69,14 +70,16 @@ test('malformed operands and unknown opcodes are rejected', () => {
   assert.throws(() => decode(0xffffffff))
 })
 const run = (s: string, on = true) => simulate(parseProgram(s), on)
-test('five examples have identical final state with and without bypassing', () => {
+test('all twelve examples have identical final state with and without bypassing', () => {
   for (const [i, p] of presets.entries()) {
     const a = run(p.code),
       b = run(p.code, false)
-    assert.equal(a.frames.length, [10, 9, 11, 10, 20][i])
-    assert.equal(b.frames.length, [16, 17, 15, 14, 28][i])
+    assert.equal(a.frames.length, [10, 9, 11, 10, 20, 20, 11, 9, 11, 10, 11, 9][i])
+    assert.equal(b.frames.length, [16, 17, 15, 14, 28, 28, 16, 17, 16, 14, 16, 9][i])
     assert.deepEqual(a.frames.at(-1)?.regs, b.frames.at(-1)?.regs)
     assert.deepEqual(a.frames.at(-1)?.memory, b.frames.at(-1)?.memory)
+    for (const bank of ['floats', 'vectors', 'csr'] as const)
+      assert.deepEqual(a.frames.at(-1)?.[bank], b.frames.at(-1)?.[bank])
     assert.equal(a.frames.at(-1)?.regs[0], 0)
   }
 })

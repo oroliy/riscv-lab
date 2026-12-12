@@ -1,10 +1,21 @@
-import { assemble, hex, type Inst } from './isa.ts'
+import {
+  mulDiv,
+  maskCompare,
+  bitResult,
+  atomicResult,
+  csrResult,
+  regName,
+  unsupported,
+  vectorResult,
+} from './extensions/execute.ts'
+import { box32, floatBits, floatResult, floatValue } from './extensions/float.ts'
+import { assemble, hex, lengthOf, machineHex, type Inst } from './isa.ts'
 export const stages = [
   {
     id: 'IF',
     label: '取指',
     name: 'Instruction Fetch',
-    desc: '根据程序计数器 PC 从指令存储器读取 32 位机器码。默认顺序取下一条指令，PC 增加 4。',
+    desc: '根据程序计数器 PC 从指令存储器读取指令。顺序取指时，压缩指令使 PC 增加 2，普通指令使 PC 增加 4。',
   },
   {
     id: 'ID',
@@ -76,25 +87,93 @@ ADDI t0, t0, -1
 BNE t0, zero, loop
 SW a0, 8(zero)`,
   },
+  {
+    title: '压缩指令混排',
+    code: `C.LI x8, 3
+C.LI x9, 0
+loop: ADD x9, x9, x8
+C.ADDI x8, -1
+C.BNEZ x8, loop
+C.SWSP x9, 0(sp)`,
+  },
+  {
+    title: '原子读改写',
+    code: `ADDI t0, zero, 1
+AMOADD.W.AQRL t1, t0, (zero)
+LR.W t2, (zero)
+ADD t2, t2, t0
+SC.W t3, t2, (zero)
+LW a0, 0(zero)`,
+  },
+  {
+    title: '位操作与条件清零',
+    code: `BSETI t0, zero, 12
+RORI t1, t0, 4
+SH2ADD t2, t1, t0
+CPOP a0, t2
+CZERO.EQZ a1, t2, a0`,
+  },
+  {
+    title: '浮点乘加',
+    code: `FCVT.S.W f1, x2
+FCVT.S.W f2, x3
+FMADD.S f3, f1, f2, f1
+FSW f3, 4(zero)
+FLW f4, 4(zero)
+FCVT.W.S a0, f4, rtz`,
+  },
+  {
+    title: '向量逐元素加法',
+    code: `VSETIVLI t0, 4, e32, m1, ta, ma
+VLE32.V v1, (zero)
+VMV.V.I v2, 3
+VADD.VV v3, v1, v2
+VSE32.V v3, (x4)
+LW a0, 16(zero)`,
+  },
+  {
+    title: '向量掩码筛选',
+    code: `VSETIVLI t0, 4, e32, m1, tu, mu
+VLE32.V v1, (zero)
+VMSGT.VI v0, v1, 15
+VADD.VI v2, v1, 1, v0.t
+VSE32.V v2, (x4), v0.t
+LW a0, 16(zero)`,
+  },
+  {
+    title: 'CSR 读写',
+    code: `CSRRWI t0, mscratch, 5
+CSRRSI t1, mscratch, 8
+CSRR a0, mscratch
+RDCYCLE a1
+RDINSTRET a2`,
+  },
 ]
 export function parseProgram(src: string) {
   const labels = new Map<string, number>()
-  const lines: { line: string; index: number }[] = []
+  let pc = 0
+  const lines: { line: string; index: number; pc: number }[] = []
   src.split('\n').forEach((s, i) => {
     let line = s.split(/#|;|\/\//)[0].trim()
     const label = /^([a-zA-Z_.$][\w.$]*):/.exec(line)
     if (label) {
       const key = label[1].toLowerCase()
       if (labels.has(key)) throw Error('第 ' + (i + 1) + ' 行 · 重复标签 ' + key)
-      labels.set(key, lines.length * 4)
+      labels.set(key, pc)
       line = line.slice(label[0].length).trim()
     }
-    if (line) lines.push({ line, index: i + 1 })
+    if (line) {
+      lines.push({ line, index: i + 1, pc })
+      pc += /^c\./i.test(line) ? 2 : 4
+    }
   })
   if (!lines.length || lines.length > 32) throw Error('请输入 1 到 32 条指令')
-  return lines.map(({ line, index }, i) => {
+  return lines.map(({ line, index, pc }) => {
     try {
-      return assemble(line, i * 4, labels)
+      const inst = assemble(line, pc, labels)
+      const error = unsupported(inst)
+      if (error) throw Error(error)
+      return inst
     } catch (e) {
       throw Error('第 ' + index + ' 行 · ' + (e as Error).message)
     }
@@ -143,21 +222,14 @@ export function alu(inst: Inst, a: number, b: number, pc: number) {
     case 'JALR':
       return pc + 4
     case 'MUL':
-      return Math.imul(a, b)
     case 'MULH':
-      return Number((BigInt(a) * BigInt(b)) >> 32n)
-    case 'MULHSU':
-      return Number((BigInt(a) * BigInt(w)) >> 32n)
     case 'MULHU':
-      return Number((BigInt(u) * BigInt(w)) >> 32n) | 0
+    case 'MULHSU':
     case 'DIV':
-      return b === 0 ? -1 : (a / b) | 0
     case 'DIVU':
-      return b === 0 ? -1 : (u / w) | 0
     case 'REM':
-      return b === 0 ? a : (a % b) | 0
     case 'REMU':
-      return b === 0 ? a : (u % w) | 0
+      return mulDiv(d.name, a, b)
     default:
       return 0
   }
@@ -178,6 +250,11 @@ export interface Row {
   value: number
   addr: number
   data: number
+  fp?: bigint
+  vec?: number[]
+  lanes?: number
+  mask?: number
+  expected?: number
   flushed?: boolean
 }
 interface Forward {
@@ -189,6 +266,10 @@ export interface Frame {
   slots: number[]
   notes: string[]
   regs: number[]
+  floats: bigint[]
+  vectors: number[][]
+  vl: number
+  csr: Map<number, number>
   memory: Memory
   stall: string
   redirect: string
@@ -197,20 +278,61 @@ export interface Frame {
   bubble: boolean
   holds: boolean
 }
+function execution(i: Inst) {
+  return i.expanded || i
+}
+function late(i: Inst) {
+  return [3, 7, 47].includes(execution(i).d.opcode)
+}
+function describeResult(row: Row) {
+  if (row.vec) return '[' + row.vec.join(', ') + ']'
+  if (row.fp !== undefined) return String(floatValue(row.fp))
+  return row.value + '（' + hex(row.value) + '）'
+}
+function needsPrevious(i: Inst, vl: number) {
+  return i.rd >= 64 && (vl < 4 || i.extra?.vm === 0 || maskCompare(i.d))
+}
+function sources(i: Inst, vl: number) {
+  const ins = execution(i)
+  const ids = [ins.a, ins.b]
+  if (ins.extra?.fs3 != null) ids.push(ins.extra.fs3 + 32)
+  if (ins.extra?.vm === 0) ids.push(64)
+  if (needsPrevious(ins, vl) || ins.d.ext === 'Zacas') ids.push(ins.rd)
+  return ids
+}
 export function simulate(program: Inst[], forwarding = true) {
   const rows: Row[] = [],
     frames: Frame[] = []
   const regs = Array.from({ length: 32 }, (_, i) => i * 4)
+  const floats = Array.from({ length: 32 }, (_, n) => floatBits(n, true))
+  const vectors = Array.from({ length: 32 }, () => [0, 0, 0, 0])
+  let vl = 4,
+    reserved: number | undefined
+  const csr = new Map<number, number>()
   const mem: Memory = new Map()
+  const byPC = new Map<number, Inst>()
+  let end = 0
+  for (const inst of program) {
+    const error = unsupported(inst)
+    if (error) throw Error(error)
+    byPC.set(end, inst)
+    end += lengthOf(inst.d)
+  }
+  function write(addr: number, value: number, size: number) {
+    if (reserved != null && ((addr - reserved) >>> 0 < 4 || (reserved - addr) >>> 0 < size))
+      reserved = undefined
+    store(mem, addr, value, size)
+  }
   ;[42, 24, 12, 0, 100, 64, 0, 0, 0, 0, 123, 128].forEach((val, i) => store(mem, i * 4, val, 4))
   let pc = 0,
     completed = 0,
     stop = '',
     count = 0
   function fetch() {
-    if (!program[pc / 4]) return -1
-    const ix = rows.push({ inst: program[pc / 4], pc, value: 0, addr: 0, data: 0 }) - 1
-    pc += 4
+    const inst = byPC.get(pc)
+    if (!inst) return -1
+    const ix = rows.push({ inst, pc, value: 0, addr: 0, data: 0 }) - 1
+    pc += lengthOf(inst.d)
     return ix
   }
   let slots = [fetch(), -1, -1, -1, -1]
@@ -224,42 +346,105 @@ export function simulate(program: Inst[], forwarding = true) {
     const forward: Forward[] = []
     if (w) {
       const { rd } = w.inst
-      if (rd) regs[rd] = w.value
-      notes[4] = rd
-        ? '写入 x' + rd + ' = ' + w.value + '（' + hex(w.value) + '）。'
-        : '本条指令不改变通用寄存器。'
+      if (rd >= 64) vectors[rd - 64] = w.vec!
+      else if (rd >= 32) floats[rd - 32] = w.fp!
+      else if (rd) regs[rd] = w.value
+      notes[4] = rd ? '写入 ' + regName(rd) + ' = ' + describeResult(w) + '。' : '本条指令不写回寄存器。'
       completed++
     }
     if (m) {
-      const { opcode, f3 = 0 } = m.inst.d
+      const { opcode, f3 = 0, name, fmt } = execution(m.inst).d
       const size = 1 << (f3 % 4)
       if (opcode === 3) {
         m.value = read(mem, m.addr, size, f3 >= 4)
         notes[3] = '从 ' + hex(m.addr) + ' 读取 ' + size + ' 字节，得到 ' + m.value + '。'
       } else if (opcode === 35) {
-        store(mem, m.addr, m.data, size)
+        write(m.addr, m.data, size)
         notes[3] = '将 ' + m.data + ' 的低 ' + size * 8 + ' 位写入 ' + hex(m.addr) + '。'
-      } else notes[3] = m.inst.rd ? '无需访存，传递结果 ' + m.value + '。' : '无需访问数据存储器。'
+      } else if (opcode === 47) {
+        const bytes = 1 << ((m.inst.word >>> 12) & 3)
+        m.value = read(mem, m.addr, bytes)
+        if (name === 'LR.W') {
+          reserved = m.addr
+          notes[3] = '读取 ' + m.value + '，保留地址 ' + hex(m.addr) + '。'
+        } else if (name === 'SC.W') {
+          m.value = +(reserved !== m.addr)
+          if (!m.value) write(m.addr, m.data, 4)
+          reserved = undefined
+          notes[3] = m.value ? '保留已失效，存储失败。' : '保留有效，写入 ' + m.data + '。'
+        } else if (name.startsWith('AMOCAS.')) {
+          const shift = 32 - bytes * 8
+          const equal = m.value === (m.expected! << shift) >> shift
+          if (equal) write(m.addr, m.data, bytes)
+          notes[3] =
+            '比较并交换 · 原值为 ' +
+            m.value +
+            (equal ? '，匹配，写入 ' + read(mem, m.addr, bytes) : '，不匹配，保留原值') +
+            '。'
+        } else {
+          const value = atomicResult(name, m.value, m.data, bytes)
+          write(m.addr, value, bytes)
+          notes[3] =
+            '原子操作 · ' +
+            hex(m.addr) +
+            ' 原值为 ' +
+            m.value +
+            '，写入后为 ' +
+            read(mem, m.addr, bytes) +
+            '。'
+        }
+      } else if (opcode === 7 || opcode === 39) {
+        const load = opcode === 7
+        if (fmt === 'V') {
+          const data = m.vec!.slice()
+          for (let n = 0; n < m.lanes!; n++) {
+            if (!(m.mask! & (1 << n))) continue
+            if (load) data[n] = read(mem, m.addr + 4 * n)
+            else write(m.addr + 4 * n, data[n], 4)
+          }
+          m.vec = data
+        } else {
+          const single = name.endsWith('W')
+          if (load)
+            m.fp = single
+              ? box32(read(mem, m.addr))
+              : BigInt(read(mem, m.addr) >>> 0) | (BigInt(read(mem, m.addr + 4) >>> 0) << 32n)
+          else {
+            write(m.addr, Number(m.fp! & 0xffffffffn), 4)
+            if (!single) write(m.addr + 4, Number(m.fp! >> 32n), 4)
+          }
+        }
+        notes[3] = (load ? '加载' : '存储') + ' · ' + hex(m.addr) + ' · ' + describeResult(m)
+      } else notes[3] = m.inst.rd ? '无需访存，传递结果 ' + describeResult(m) + '。' : '无需访问数据存储器。'
     }
-    if (f) notes[0] = 'PC = ' + hex(f.pc) + '，取出机器码 ' + hex(f.inst.word) + '。'
+    if (f)
+      notes[0] =
+        'PC = ' + hex(f.pc) + '，取出 ' + lengthOf(f.inst.d) * 8 + ' 位指令 ' + machineHex(f.inst) + '。'
     if (d) notes[1] = d.inst.d.fmt + ' 型指令 · ' + d.inst.d.title + '。' + d.inst.d.op
     if (e) {
-      const { d: def, a, b, imm } = e.inst
-      function operand(reg: number) {
+      const inst = execution(e.inst)
+      const { d: def, a, b, imm } = inst
+      function bypass(reg: number) {
         if (reg && forwarding) {
           const from = m?.inst.rd === reg ? m : w?.inst.rd === reg ? w : null
           if (from) {
-            const desc = (from === m ? 'EX/MEM' : 'MEM/WB') + ' → EX · x' + reg + ' = ' + from.value
+            const desc =
+              (from === m ? 'EX/MEM' : 'MEM/WB') + ' → EX · ' + regName(reg) + ' = ' + describeResult(from)
             if (!forward.some((f) => f.reg === reg))
               forward.push({ from: from === m ? 3 : 4, reg, detail: desc })
-            return from.value
+            return from
           }
         }
-        return regs[reg]
       }
+      const operand = (id: number) => (id < 32 ? (bypass(id)?.value ?? regs[id]) : 0)
+      const fp = (id: number) => (id >= 32 && id < 64 ? (bypass(id)?.fp ?? floats[id - 32]) : 0n)
+      const vec = (id: number) => (id >= 64 ? (bypass(id)?.vec ?? vectors[id - 64]) : [0, 0, 0, 0])
       const x = operand(a),
         y = operand(b)
-      e.value = alu(e.inst, x, y, e.pc)
+      // A packed bit in v0 controls each lane. Retain inactive elements,
+      // a permitted deterministic execution of both agnostic policies.
+      const mask = inst.extra?.vm === 0 ? vec(64)[0] : -1
+      e.value = alu(inst, x, y, e.pc)
       const { fmt, name, opcode } = def
       e.addr = (x + imm) >>> 0
       e.data = y
@@ -272,9 +457,50 @@ export function simulate(program: Inst[], forwarding = true) {
         .replace('shamt', String(imm))
         .replace('PC', String(e.pc))
         .replace('rd ← ', '')
-      if (opcode === 3 || opcode === 35)
+      if (opcode === 3 || opcode === 35 || opcode === 47 || opcode === 7 || opcode === 39) {
+        if (def.ext === 'Zacas') e.expected = operand(inst.rd)
+        if (opcode === 7 || opcode === 39) {
+          if (fmt === 'V') {
+            e.lanes = vl
+            e.mask = mask
+            e.vec = opcode === 39 ? vec(b) : needsPrevious(inst, vl) ? vec(inst.rd) : [0, 0, 0, 0]
+          } else if (opcode === 39) e.fp = fp(b)
+        }
         notes[2] = '有效地址 = ' + x + ' + (' + imm + ') = ' + hex(e.addr) + '。'
+      } else if (def.ext === 'Zicsr' || def.ext === 'Zicntr') {
+        const result = csrResult(inst, x, frames.length + 1, completed, csr)
+        e.value = result.value
+        notes[2] = result.info
+      } else if (def.group === '位操作') {
+        e.value = bitResult(inst, x, y)
+        notes[2] = def.title + '，结果为 ' + describeResult(e) + '。'
+      } else if (def.group === '浮点') {
+        const z = inst.extra?.fs3
+        const value = floatResult(inst, fp(a), fp(b), z == null ? 0n : fp(z + 32), x)
+        if (typeof value === 'bigint') e.fp = value
+        else e.value = value
+        notes[2] = def.title + '，结果为 ' + describeResult(e) + '。'
+      } else if (fmt === 'V') {
+        if (name.startsWith('VSET')) {
+          const avl = inst.extra?.zimm5 ?? (a ? x >>> 0 : inst.rd ? 4 : vl)
+          e.value = vl = Math.min(avl, 4)
+          notes[2] = 'VLEN = 128，SEW = 32，LMUL = 1，得到 vl = ' + vl + '。'
+        } else {
+          const prev = needsPrevious(inst, vl) ? vec(inst.rd) : [0, 0, 0, 0]
+          const rhs = a >= 64 ? vec(a) : Array(4).fill(inst.extra?.simm5 ?? inst.extra?.zimm5 ?? x)
+          e.vec = vectorResult(inst, vec(b), rhs, vl, mask, prev)
+          notes[2] =
+            def.title +
+            '，vl = ' +
+            vl +
+            (inst.extra?.vm === 0 ? '，v0 低四位为 ' + (mask & 15).toString(2).padStart(4, '0') : '') +
+            '，结果为 ' +
+            describeResult(e) +
+            '。'
+        }
+      } else if (def.ext.startsWith('Zihint')) notes[2] = def.detail
       else if (fmt === 'B' || name === 'JAL' || name === 'JALR') {
+        if (fmt !== 'B') e.value = e.pc + lengthOf(e.inst.d)
         const jump =
           fmt !== 'B' ||
           [x === y, x !== y, false, false, x < y, x >= y, x >>> 0 < y >>> 0, x >>> 0 >= y >>> 0][def.f3!]
@@ -282,7 +508,7 @@ export function simulate(program: Inst[], forwarding = true) {
         if (jump) {
           pc = target
           redirect = '跳转至 ' + hex(pc) + '，清除顺序取入的后续指令。'
-          if (pc % 4 || pc > program.length * 4) {
+          if (pc !== end && !byPC.has(pc)) {
             pc = -1
             stop = '目标地址未对齐或超出程序，停止取指。'
           }
@@ -313,13 +539,13 @@ export function simulate(program: Inst[], forwarding = true) {
       const dep = [e, m].find(
         (prev) =>
           prev?.inst.rd &&
-          [d.inst.a, d.inst.b].includes(prev.inst.rd) &&
-          (!forwarding || (prev === e && e.inst.d.opcode === 3)),
+          sources(d.inst, vl).includes(prev.inst.rd) &&
+          (!forwarding || (prev === e && late(e.inst))),
       )
       if (dep) {
         stall = forwarding
-          ? '加载结果 x' + dep.inst.rd + ' 要到访存结束才可用，暂停 1 个周期。'
-          : '等待 x' + dep.inst.rd + ' 写回，暂停取指和译码。'
+          ? '加载结果 ' + regName(dep.inst.rd) + ' 要到访存结束才可用，暂停 1 个周期。'
+          : '等待 ' + regName(dep.inst.rd) + ' 写回，暂停取指和译码。'
         notes[1] = stall
         count++
       }
@@ -330,6 +556,10 @@ export function simulate(program: Inst[], forwarding = true) {
       slots,
       notes,
       regs: [...regs],
+      floats: [...floats],
+      vectors: [...vectors],
+      vl,
+      csr: new Map(csr),
       memory: new Map(mem),
       stall,
       forward,
@@ -340,7 +570,7 @@ export function simulate(program: Inst[], forwarding = true) {
     })
     const [fi, di, ei, mi] = slots
     if (frames.length === 160) {
-      if (redirect || stall || fi >= 0 || di >= 0 || ei >= 0 || mi >= 0 || program[pc / 4])
+      if (redirect || stall || fi >= 0 || di >= 0 || ei >= 0 || mi >= 0 || byPC.has(pc))
         stop = '演示上限为 160 周期，已暂停。请检查循环条件。'
       break
     }

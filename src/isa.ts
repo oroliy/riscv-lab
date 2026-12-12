@@ -1,26 +1,8 @@
-// RV32I (unprivileged) + M. The encoder, decoder and simulator share these definitions.
-export const abi =
-  'zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6'.split(
-    ' ',
-  )
-export const roles = [
-  '常量 0',
-  '返回地址',
-  '栈指针',
-  '全局指针',
-  '线程指针',
-  ...Array(3).fill('临时寄存器'),
-  '保存寄存器 / 帧指针 fp',
-  '保存寄存器',
-  '参数 / 返回值',
-  '参数 / 返回值',
-  ...Array(6).fill('函数参数'),
-  ...Array(10).fill('保存寄存器'),
-  ...Array(4).fill('临时寄存器'),
-]
-export const hex = (n: number) => '0x' + (n >>> 0).toString(16).toUpperCase().padStart(8, '0')
-export const bits = (n: number, width = 32) => (n >>> 0).toString(2).padStart(width, '0').slice(-width)
-type Format = 'R' | 'I' | 'S' | 'B' | 'U' | 'J'
+import { bits, register, immediate } from './operands.ts'
+export { abi, roles, hex, bits } from './operands.ts'
+import { extensions, encodeExtension, decodeExtension, extensionLayout } from './extensions/codec.ts'
+import { compressed, packC, unpackC, cLayout } from './extensions/compressed.ts'
+export type Format = 'R4' | 'V' | 'C' | 'R' | 'I' | 'S' | 'B' | 'U' | 'J'
 export interface Def {
   name: string
   title: string
@@ -29,6 +11,11 @@ export interface Def {
   opcode: number
   f3?: number
   f7?: number
+  ext: string
+  rv64?: boolean
+  rule?: { fixed: number; mask: number; args: string[] }
+  form?: string
+  sample?: string
   op: string
   detail: string
 }
@@ -44,7 +31,7 @@ function add(
   f3?: number,
   f7?: number,
 ) {
-  all.push({ name, title, group, fmt, opcode, f3, f7, op, detail })
+  all.push({ ext: group === '乘除' ? 'M' : 'I', name, title, group, fmt, opcode, f3, f7, op, detail })
 }
 type Op = [string, string, string, string, number, number?]
 const base: Op[] = [
@@ -210,27 +197,32 @@ const mul = [
   ['REMU', '无符号求余', 'u32(rs1) % u32(rs2)', '返回无符号除法的余数，除数为零时返回被除数。'],
 ]
 mul.forEach(([m, t, o, d], i) => add(m, t, '乘除', 'rd ← ' + o, d, 'R', 51, i, 1))
+const baseDefs = [...all]
+all.push(...compressed, ...extensions)
 export const defs = Object.fromEntries(all.map((d) => [d.name, d]))
 export const syntax = (d: Def) =>
-  d.name +
-  ' ' +
-  (d.opcode === 115
-    ? ''
-    : d.opcode === 15
-      ? 'pred, succ'
-      : d.opcode === 3 || d.opcode === 103
-        ? 'rd, imm(rs1)'
-        : d.fmt === 'I' && d.f7 != null
-          ? 'rd, rs1, shamt'
-          : {
-              I: 'rd, rs1, imm',
-              R: 'rd, rs1, rs2',
-              S: 'rs2, imm(rs1)',
-              B: 'rs1, rs2, offset',
-              U: 'rd, imm20',
-              J: 'rd, offset',
-            }[d.fmt])
+  d.form !== undefined
+    ? (d.name + ' ' + d.form).trim()
+    : d.name +
+      ' ' +
+      (d.opcode === 115
+        ? ''
+        : d.opcode === 15
+          ? 'pred, succ'
+          : d.opcode === 3 || d.opcode === 103
+            ? 'rd, imm(rs1)'
+            : d.fmt === 'I' && d.f7 != null
+              ? 'rd, rs1, shamt'
+              : {
+                  I: 'rd, rs1, imm',
+                  R: 'rd, rs1, rs2',
+                  S: 'rs2, imm(rs1)',
+                  B: 'rs1, rs2, offset',
+                  U: 'rd, imm20',
+                  J: 'rd, offset',
+                }[d.fmt as 'R' | 'I' | 'S' | 'B' | 'U' | 'J'])
 export const example = (d: Def) =>
+  d.sample ??
   syntax(d)
     .replace('rd', 'x1')
     .replace('rs1', 'x2')
@@ -249,41 +241,47 @@ export interface Inst {
   imm: number
   word: number
   text: string
+  extra?: Record<string, number>
+  expanded?: Inst
 }
+export const lengthOf = (d: Def) => (d.fmt === 'C' ? 2 : 4)
+export const machineHex = (i: Inst) =>
+  '0x' +
+  i.word
+    .toString(16)
+    .toUpperCase()
+    .padStart(lengthOf(i.d) * 2, '0')
 const fenceMask = (s: string) => {
   if (!/^(0|i?o?r?w?)$/.test(s) || !s) throw Error('FENCE 的集合按 iorw 排列，或用 0 表示空集')
   return [...'iorw'].reduce((v, ch) => v * 2 + Number(s.includes(ch)), 0)
-}
-function register(s: string) {
-  const n = s === 'fp' ? 8 : /^x([0-9]|[12][0-9]|3[01])$/.test(s) ? Number(s.slice(1)) : abi.indexOf(s)
-  if (n < 0) throw Error('无效寄存器 ' + (s || '，请输入 x0 到 x31 或 ABI 名称'))
-  return n
-}
-function immediate(s: string, width: number, aligned = false, upper = false) {
-  if (!/^[+-]?(0x[\da-f]+|0b[01]+|\d+)$/.test(s)) throw Error('无效立即数或未定义的标签 ' + s)
-  const n = Number(s.replace(/^[+-]/, '')) * (s.startsWith('-') ? -1 : 1)
-  const min = width === 5 ? 0 : -(2 ** (width - 1))
-  const max = 2 ** (upper || width === 5 ? width : width - 1) - 1
-  if (n < min || n > max) throw Error('立即数范围为 ' + min + ' 到 ' + max)
-  if (aligned && n & 1) throw Error('分支和跳转偏移量必须是 2 的倍数')
-  return n
 }
 export function assemble(line: string, pc = 0, labels: Map<string, number> = new Map()): Inst {
   const match = /^([a-z0-9.]+)(?:\s+(.*))?$/i.exec(line.trim())
   if (!match) throw Error('请输入一条有效的汇编指令')
   const name = match[1].toUpperCase()
-  const d = defs[name]
+  const order = name.match(/\.(AQRL|AQ|RL)$/)?.[1]
+  const d: Def = defs[order ? name.slice(0, -1 - order.length) : name]
   const p = match[2]
     ? match[2]
         .toLowerCase()
         .split(',')
         .map((s) => s.trim())
     : []
+  if (order && !d?.rule?.args.includes('aq')) throw Error('仅原子访存指令接受 .aq、.rl 或 .aqrl 后缀')
+  if (d?.fmt === 'C') return packC(d, p, pc, labels, assemble)
+  if (d?.rule) return encodeExtension(d, p, order)
   function count(n: number) {
     if (p.length !== n || p.some((x) => !x))
       throw Error('用法为 ' + (d ? syntax(d) : name + '，需要 ' + n + ' 个操作数'))
   }
   const alias: Record<string, [number, string]> = {
+    CSRR: [2, 'CSRRS ' + p[0] + ',' + p[1] + ',x0'],
+    CSRW: [2, 'CSRRW x0,' + p.join(',')],
+    CSRS: [2, 'CSRRS x0,' + p.join(',')],
+    CSRC: [2, 'CSRRC x0,' + p.join(',')],
+    CSRWI: [2, 'CSRRWI x0,' + p.join(',')],
+    CSRSI: [2, 'CSRRSI x0,' + p.join(',')],
+    CSRCI: [2, 'CSRRCI x0,' + p.join(',')],
     NOP: [0, 'ADDI x0,x0,0'],
     MV: [2, 'ADDI ' + p[0] + ',' + p[1] + ',0'],
     NOT: [2, 'XORI ' + p[0] + ',' + p[1] + ',-1'],
@@ -359,20 +357,28 @@ export function assemble(line: string, pc = 0, labels: Map<string, number> = new
 }
 const sign = (x: number, n: number) => (x << (32 - n)) >> (32 - n)
 const maskName = (n: number) => [...'iorw'].filter((_, i) => n & (8 >> i)).join('') || '0'
-export function decode(word: number): Inst {
+export function decode(word: number, width?: 16 | 32): Inst {
+  if (!Number.isInteger(word) || word < 0 || word > 0xffffffff) throw Error('无效机器码')
+  if ((word & 3) !== 3) {
+    if (width === 32 || word > 65535) throw Error('压缩指令请使用 16 位机器码')
+    return unpackC(word, assemble)
+  }
+  if (width === 16) throw Error('该编码需要完整的 32 位')
+  const extended = decodeExtension(word)
+  if (extended) return extended
   const opcode = word & 127,
     rd = (word >>> 7) & 31,
     a = (word >>> 15) & 31,
     b = (word >>> 20) & 31,
     f3 = (word >>> 12) & 7
-  const d = all.find(
+  const d = baseDefs.find(
     (x) =>
       x.opcode === opcode &&
       (x.f3 == null || x.f3 === f3) &&
       (x.f7 == null || x.f7 === word >>> 25) &&
       (opcode !== 115 || word === (x.name === 'ECALL' ? 115 : 1048691)),
   )
-  if (!d) throw Error('未识别的 RV32IM 机器码')
+  if (!d) throw Error('未识别或暂未支持的机器码')
   let imm = word >> 20
   if (d.fmt === 'S') imm = sign(((word >>> 25) << 5) | rd, 12)
   if (d.fmt === 'B')
@@ -395,17 +401,22 @@ export function decode(word: number): Inst {
 }
 export function fields(inst: Inst) {
   const { fmt, opcode, f7 } = inst.d
-  const spec = {
-    R: 'funct7:7 rs2:5 rs1:5 funct3:3 rd:5 opcode:7',
-    I:
-      (opcode === 15 ? 'fm:4 pred:4 succ:4' : f7 != null ? 'funct7:7 shamt:5' : 'imm[11:0]:12') +
-      ' rs1:5 funct3:3 rd:5 opcode:7',
-    U: 'imm[31:12]:20 rd:5 opcode:7',
-    J: 'imm[20]:1 imm[10:1]:10 imm[11]:1 imm[19:12]:8 rd:5 opcode:7',
-    S: 'imm[11:5]:7 rs2:5 rs1:5 funct3:3 imm[4:0]:5 opcode:7',
-    B: 'imm[12]:1 imm[10:5]:6 rs2:5 rs1:5 funct3:3 imm[4:1]:4 imm[11]:1 opcode:7',
-  }[fmt]
-  let i = 32
+  const spec =
+    fmt === 'C'
+      ? cLayout(inst.d)
+      : inst.d.rule
+        ? extensionLayout(inst.d)
+        : {
+            R: 'funct7:7 rs2:5 rs1:5 funct3:3 rd:5 opcode:7',
+            I:
+              (opcode === 15 ? 'fm:4 pred:4 succ:4' : f7 != null ? 'funct7:7 shamt:5' : 'imm[11:0]:12') +
+              ' rs1:5 funct3:3 rd:5 opcode:7',
+            U: 'imm[31:12]:20 rd:5 opcode:7',
+            J: 'imm[20]:1 imm[10:1]:10 imm[11]:1 imm[19:12]:8 rd:5 opcode:7',
+            S: 'imm[11:5]:7 rs2:5 rs1:5 funct3:3 imm[4:0]:5 opcode:7',
+            B: 'imm[12]:1 imm[10:5]:6 rs2:5 rs1:5 funct3:3 imm[4:1]:4 imm[11]:1 opcode:7',
+          }[fmt as 'R' | 'I' | 'S' | 'B' | 'U' | 'J']
+  let i = lengthOf(inst.d) * 8
   return spec.split(' ').map((field) => {
     const sep = field.lastIndexOf(':'),
       name = field.slice(0, sep),
