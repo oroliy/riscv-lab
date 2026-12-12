@@ -143,3 +143,88 @@ test('masked vector comparison forwards v0 and updates selected lanes on mobile'
     expect(await page.evaluate(() => document.body.scrollWidth), title).toBeLessThanOrEqual(390)
   }
 })
+
+test('quick entry appends, replaces full lines and reverses edits without committing the draft', async ({
+  page,
+}) => {
+  await page.getByText('编辑指令').click()
+  const dialog = page.getByRole('dialog')
+  const press = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
+  const program = dialog.getByRole('textbox')
+  const original = await program.inputValue()
+  await press('ADDI')
+  await expect(program).toHaveValue(original + '\nADDI x1, x2, 8')
+  await press('寄存器')
+  await press('x10')
+  await press('x0')
+  await press('立即数')
+  await press('-4')
+  await expect(program).toHaveValue(original + '\nADDI x10, x0, -4')
+  await press('清空')
+  await expect(program).toHaveValue('')
+  await expect(dialog.getByText('应用并重置')).toBeDisabled()
+  await press('撤销')
+  await expect(program).toHaveValue(original + '\nADDI x10, x0, -4')
+  await press('重做')
+  await program.press('Control+z')
+  await expect(program).toHaveValue(original + '\nADDI x10, x0, -4')
+  await program.selectText()
+  await press('常用')
+  await press('LI')
+  await expect(program).toHaveValue('LI x1, 1')
+  await program.press('a')
+  await expect(dialog.getByText('应用并重置')).toBeDisabled()
+  await press('撤销')
+  await expect(program).toHaveValue('LI x1, 1')
+  await press('取消')
+  await page.getByText('编辑指令').click()
+  await expect(program).toHaveValue(original)
+})
+test('quick entry targets address operands and runs the edited program', async ({ page }) => {
+  await page.getByText('编辑指令').click()
+  const dialog = page.getByRole('dialog')
+  for (const name of ['清空', 'LW', '寄存器', '选择第 2 个寄存器 sp', 'zero', '立即数', '0']) {
+    await dialog.getByRole('button', { name, exact: true }).click()
+  }
+  await expect(dialog.getByRole('textbox')).toHaveValue('LW a0, 0(zero)')
+  await dialog.getByText('应用并重置').click()
+  await page.getByTitle('跳至周期 5').click()
+  await page.getByText('寄存器状态').click()
+  await expect(page.locator('.changed')).toContainText('0x0000002A')
+})
+test('converter shortcuts update machine words and maintain separate undo history across modes', async ({
+  page,
+}) => {
+  await page.getByText('指令编解码').click()
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  for (const key of ['扩展', 'VADD.VV', '寄存器', 'v8', 'v16', 'v24']) await press(key)
+  await expect(page.locator('.code-input')).toHaveValue('VADD.VV v8, v16, v24')
+  await expect(page.locator('.results')).toContainText('0x030C0457')
+  await press('机器码转汇编')
+  await expect(page.getByRole('button', { name: '撤销' })).toBeDisabled()
+  await expect(page.locator('.quick')).toHaveCount(0)
+  await press('清空')
+  await press('撤销')
+  await expect(page.locator('.code-input')).toHaveValue('0x030C0457')
+  await press('汇编转机器码')
+  await press('扩展')
+  await press('C.ADDI')
+  await expect(page.locator('.results')).toContainText('0x0405')
+})
+
+test.describe('touch shortcuts', () => {
+  test.use({ hasTouch: true })
+  test('the keypad works at small widths in dark mode', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.getByRole('button', { name: '切换主题' }).tap()
+    await page.getByText('编辑指令').tap()
+    const dialog = page.getByRole('dialog')
+    for (const key of ['清空', '扩展', 'FADD.S', '寄存器', 'f31', 'f0', 'f11']) {
+      await dialog.getByRole('button', { name: key, exact: true }).tap()
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    await expect(dialog.getByRole('textbox')).toHaveValue('FADD.S f31, f0, f11')
+    await dialog.getByText('应用并重置').tap()
+    await expect(page.locator('.ins').first()).toHaveText('FADD.S f31, f0, f11')
+  })
+})

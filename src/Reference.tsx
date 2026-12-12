@@ -32,6 +32,8 @@ import {
   syntax,
   type Inst,
 } from './isa'
+import { QuickInput, useQuickEdit } from './QuickInput'
+import { template } from './shortcuts'
 import { Assembly, CopyButton, Dropdown, Modal } from './shared'
 
 function FieldView({ inst }: { inst: Inst }) {
@@ -317,7 +319,7 @@ export function Reference({ showInst }: { showInst: (i: Inst) => void }) {
 }
 export function Converter({ init, run }: { init: Inst; run: (inst: Inst) => void }) {
   const [machine, mode] = useState(false)
-  const [value, change] = useState(init.text)
+  const { value, input, actions, shortcuts, replace, reset } = useQuickEdit<HTMLInputElement>(init.text)
   let inst: Inst | undefined,
     error = ''
   try {
@@ -335,7 +337,7 @@ export function Converter({ init, run }: { init: Inst; run: (inst: Inst) => void
   function select(next: boolean) {
     if (next === machine) return
     mode(next)
-    change(next ? machineHex(inst || init) : decode((inst || init).word).text)
+    reset(next ? machineHex(inst || init) : decode((inst || init).word).text)
   }
   return (
     <>
@@ -356,36 +358,35 @@ export function Converter({ init, run }: { init: Inst; run: (inst: Inst) => void
           </button>
         </div>
         <div className="convert-body">
-          <label>
-            {machine ? '输入机器码（十六进制或二进制）' : '输入汇编指令'}
-            <input
-              className="code-input"
-              spellCheck="false"
-              value={value}
-              onChange={(e) => change(e.target.value)}
-              placeholder={machine ? '0x003100B3' : 'ADD x1, x2, x3'}
-            />
-          </label>
-          <div className="samples">
-            示例{' '}
-            {[
-              'ADD x1, x2, x3',
-              'LW a0, 8(sp)',
-              'C.ADDI x8, 1',
-              'AMOADD.W x4, x3, (x2)',
-              'FADD.S f1, f2, f3',
-              'VADD.VV v1, v2, v3',
-              'CSRRS a0, cycle, x0',
-            ].map((line) => {
-              const s = machine ? machineHex(assemble(line)) : line
-              return (
-                <button key={s} onClick={() => change(s)}>
-                  {s}
-                </button>
-              )
-            })}
+          <div className="edit-bar">
+            <label htmlFor="codec-input">{machine ? '输入机器码（十六进制或二进制）' : '输入汇编指令'}</label>
+            {actions}
           </div>
-          {error && <p className="error">{error}</p>}
+          <input
+            id="codec-input"
+            {...input}
+            autoCapitalize="none"
+            autoCorrect="off"
+            className="code-input"
+            spellCheck="false"
+            placeholder={machine ? '0x003100B3' : 'ADD x1, x2, x3'}
+          />
+          {machine ? (
+            <div className="samples">
+              示例{' '}
+              {['ADD', 'LW', 'C.ADDI', 'AMOADD.W', 'FADD.S', 'VADD.VV', 'CSRRS'].map((name) => {
+                const s = machineHex(assemble(template(name)))
+                return (
+                  <button key={s} title={template(name)} onClick={() => replace(s)}>
+                    {s}
+                  </button>
+                )
+              })}
+            </div>
+          ) : (
+            <QuickInput {...shortcuts} />
+          )}
+          {error && value.trim() && <p className="error">{error}</p>}
           {inst && (
             <>
               <div className="results">

@@ -22,6 +22,7 @@ import {
 import { regName } from './extensions/execute'
 import { hex, type Inst } from './isa'
 import { parseProgram, presets, read, stages, type Simulation } from './cpu'
+import { QuickInput, useQuickEdit } from './QuickInput'
 import { Chip } from './Chip'
 import { Assembly, Dropdown, Modal } from './shared'
 
@@ -39,7 +40,7 @@ interface Props {
   guide: () => void
 }
 function Editor({ code, edit, close }: { code: string; edit: (s: string) => void; close: () => void }) {
-  const [draft, set] = useState(code)
+  const { value: draft, input, actions, shortcuts } = useQuickEdit<HTMLTextAreaElement>(code)
   let error = '',
     n = 0
   try {
@@ -49,22 +50,34 @@ function Editor({ code, edit, close }: { code: string; edit: (s: string) => void
   }
   return (
     <Modal title="编辑指令" close={close}>
-      <p>每行一条指令，最多 32 条。支持 RV32、压缩指令和部分向量指令。可使用 ABI 寄存器名、标签和 # 注释。</p>
-      <textarea
-        spellCheck="false"
-        aria-label="汇编程序"
-        autoFocus
-        value={draft}
-        onChange={(e) => set(e.target.value)}
-      />
-      {error ? (
-        <div className="error">{error}</div>
-      ) : (
-        <div className="ok">
-          <Check size={16} />
-          {n} 条指令，语法检查通过
+      <div className="program-input">
+        <div className="edit-bar">
+          <span>每行一条，可加 # 注释</span>
+          {actions}
         </div>
-      )}
+        <textarea
+          {...input}
+          aria-label="汇编程序"
+          spellCheck="false"
+          autoCapitalize="none"
+          autoCorrect="off"
+          placeholder="输入汇编指令，或点按下方的快捷按钮"
+        />
+        <div className="edit-status" role="status">
+          {!draft.trim() ? (
+            <span>请输入至少一条指令</span>
+          ) : error ? (
+            <span className="error">{error}</span>
+          ) : (
+            <span className="ok">
+              <Check />
+              语法检查通过
+            </span>
+          )}
+          <span>{error && draft.trim() ? '最多 32 条' : n + ' / 32 条'}</span>
+        </div>
+        <QuickInput {...shortcuts} multiline />
+      </div>
       <div className="buttons">
         <button onClick={close}>取消</button>
         <button

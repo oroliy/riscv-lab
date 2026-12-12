@@ -2227,3 +2227,321 @@ dialog .heading {
     max-height: 2.3em;
   }
 }
+
+/* Assembly entry and quick operands */
+dialog:has(.program-input) .modal-body {
+  padding-top: 14px;
+}
+.edit-bar,
+.edit-actions,
+.edit-status,
+.quick-nav,
+.quick-nav strong,
+.quick-groups,
+.quick-banks {
+  display: flex;
+  align-items: center;
+}
+.edit-bar,
+.edit-status {
+  justify-content: space-between;
+  gap: 10px;
+}
+.program-input .edit-bar,
+.edit-status,
+.quick-help {
+  color: var(--muted);
+  font-size: 13px;
+}
+.edit-actions {
+  gap: 2px;
+}
+.edit-actions button,
+.quick-groups button,
+.quick-banks button {
+  height: 30px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  border-radius: 6px;
+  font-size: 13px;
+  padding: 0 9px;
+}
+.edit-actions button {
+  min-width: 32px;
+  padding: 0 6px;
+  gap: 5px;
+}
+.edit-actions .lucide,
+.edit-status .lucide {
+  width: 16px;
+  height: 16px;
+}
+.edit-actions span {
+  height: 13px;
+  width: 1px;
+  background: var(--outline);
+  margin: 0 6px;
+}
+.edit-actions button:last-child:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  color: var(--danger);
+}
+.modal-body .program-input textarea {
+  display: block;
+  min-height: 130px;
+  height: clamp(165px, 26dvh, 225px);
+  margin: 9px 0;
+  font: 15px/1.65 var(--mono);
+  padding: 12px 15px;
+  resize: vertical;
+}
+.edit-status .ok,
+.edit-status .error {
+  margin: 0;
+}
+.edit-status .error {
+  overflow-wrap: anywhere;
+}
+.edit-status > span:last-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.program-input .quick {
+  border-top: 1px solid var(--line);
+  margin-top: 17px;
+  padding-top: 14px;
+}
+.quick-nav {
+  gap: 12px;
+  justify-content: space-between;
+}
+.quick-nav strong {
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.quick-nav strong svg {
+  color: var(--main);
+  width: 19px;
+  height: 19px;
+}
+.quick-groups {
+  gap: 2px;
+}
+.quick-groups button[aria-pressed='true'],
+.quick-banks button[aria-pressed='true'] {
+  color: var(--main);
+  background: var(--tint);
+  font-weight: 650;
+}
+.quick-groups button:nth-child(6) {
+  margin-left: 10px;
+  position: relative;
+}
+.quick-groups button:nth-child(6)::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  top: 9px;
+  width: 1px;
+  height: 12px;
+  background: var(--outline);
+}
+.quick-keys {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 11px;
+}
+.quick-keys button {
+  padding: 0 4px;
+  border-radius: 7px;
+  height: 34px;
+  font: 600 13px var(--mono);
+  color: var(--body);
+  background: var(--soft);
+}
+.quick-keys button:hover:not(:disabled),
+.quick-keys button:focus-visible {
+  background: var(--tint);
+  color: var(--main);
+  border-color: var(--main);
+}
+.quick-keys button:active:not(:disabled) {
+  color: white;
+  background: var(--blue);
+}
+.quick-banks {
+  margin-top: 9px;
+  gap: 5px;
+}
+.quick-banks button {
+  font-size: 12px;
+  height: 27px;
+}
+.quick-keys.reg-keys {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+.reg-keys button {
+  height: 31px;
+}
+.quick-help {
+  margin-top: 10px;
+  line-height: 20px;
+  height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.quick-help code {
+  color: var(--main);
+}
+.program-input + .buttons {
+  margin-top: 16px;
+}
+.converter .edit-bar + input {
+  margin-top: 6px;
+}
+.converter .quick {
+  margin-top: 17px;
+}
+.converter .quick-nav {
+  justify-content: flex-start;
+  gap: 20px;
+}
+@media (min-width: 1120px) {
+  .converter .quick-keys {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .converter .quick-keys.reg-keys {
+    grid-template-columns: repeat(16, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .quick-nav strong {
+    display: none;
+  }
+  .quick-groups {
+    justify-content: space-between;
+    width: 100%;
+    gap: 0;
+  }
+  .quick-groups button {
+    font-size: 12px;
+    padding: 0 5px;
+    height: 32px;
+  }
+  .quick-keys {
+    gap: 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .quick-keys.ext-keys {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .quick-keys button {
+    height: 35px;
+    font-size: 12px;
+  }
+  .quick-keys.reg-keys {
+    gap: 4px;
+  }
+  .program-input .edit-bar,
+  .edit-status,
+  .edit-actions button {
+    font-size: 12px;
+  }
+  .edit-actions button {
+    padding: 0 4px;
+    min-width: 28px;
+  }
+  .edit-actions span {
+    margin: 0 3px;
+  }
+  .modal-body .program-input textarea {
+    padding: 10px 11px;
+    font-size: 14px;
+    height: clamp(154px, 23dvh, 191px);
+  }
+  .quick-banks {
+    justify-content: space-between;
+  }
+  .quick-help {
+    font-size: 11px;
+    margin-top: 8px;
+  }
+  .program-input .quick {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
+  .program-input + .buttons {
+    margin-top: 13px;
+  }
+  .edit-bar {
+    gap: 5px;
+  }
+  .converter .edit-bar label {
+    font-size: 13px;
+  }
+  .converter .quick {
+    margin-top: 14px;
+  }
+}
+@media (max-width: 365px) {
+  .quick-groups button {
+    padding: 0 3px;
+    font-size: 11px;
+  }
+  .quick-keys.reg-keys button {
+    font-size: 11px;
+  }
+  .quick-banks button {
+    padding: 0 6px;
+  }
+}
+.quick-targets {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-x: auto;
+}
+.quick-targets span {
+  white-space: nowrap;
+  margin-right: 4px;
+}
+.quick-targets button {
+  font: 550 12px var(--mono);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+.quick-targets button[aria-pressed='true'] {
+  color: var(--main);
+  background: var(--tint);
+  border-color: var(--main);
+}
+@media (max-height: 680px) {
+  .modal-body .program-input textarea {
+    height: 135px;
+  }
+  dialog:has(.program-input) .modal-body {
+    padding-block: 9px;
+  }
+  .program-input .quick {
+    margin-top: 10px;
+    padding-top: 7px;
+  }
+  .program-input .quick-keys {
+    margin-top: 7px;
+  }
+  .program-input .quick-keys button {
+    height: 31px;
+  }
+}
