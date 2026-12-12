@@ -1866,3 +1866,131 @@ dialog .heading {
     animation: none !important;
   }
 }
+.running .connector.stopped i {
+  display: none;
+}
+.bypass {
+  position: absolute;
+  pointer-events: none;
+  top: -15px;
+  height: 14px;
+  right: 50%;
+  width: 100%;
+  color: var(--ink);
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+}
+.bypass:before {
+  content: '';
+  position: absolute;
+  bottom: -2px;
+  left: -4.5px;
+  border-top: 6px solid currentColor;
+  border-inline: 4px solid transparent;
+}
+.bypass b {
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  padding: 0 6px;
+  background: var(--panel);
+  font-weight: 600;
+}
+.from-4 {
+  width: 200%;
+}
+.from-4.double {
+  width: 196%;
+  top: -21px;
+  height: 19px;
+}
+.from-4.double b {
+  left: 76%;
+  top: -7px;
+}
+.from-3.double {
+  width: 105%;
+  top: -11px;
+  height: 10px;
+}
+@media (max-width: 640px) {
+  .bypass {
+    top: auto;
+    bottom: 50%;
+    height: calc(100% + 2px);
+    right: auto;
+    left: -10px;
+    width: 10px;
+    border: 1.5px solid currentColor;
+    border-right: 0;
+    border-radius: 5px 0 0 5px;
+  }
+  .bypass b {
+    display: none;
+  }
+  .bypass:before {
+    border: 4px solid transparent;
+    border-left: 6px solid currentColor;
+    top: -4.5px;
+    left: 8px;
+  }
+  .from-4,
+  .from-4.double {
+    height: calc(200% + 4px);
+    top: auto;
+  }
+  .from-4.double {
+    left: -13px;
+    top: auto;
+    height: calc(200% - 3px);
+  }
+  .from-3.double {
+    left: -7px;
+    top: auto;
+    height: calc(100% + 6px);
+  }
+}
+@media (min-width: 941px) and (max-height: 930px) {
+  main {
+    padding-top: 26px;
+  }
+  .stages {
+    padding-bottom: 22px;
+  }
+  .heading {
+    height: 60px;
+  }
+  .controls {
+    padding-block: 16px;
+  }
+  .timing tbody :is(th, td) {
+    height: 43px;
+  }
+}
+@media (min-width: 941px) and (max-height: 810px) {
+  main {
+    padding-top: 21px;
+  }
+  .page-heading {
+    margin-bottom: 15px;
+  }
+  .stage .chip {
+    width: clamp(146px, 12vw, 160px);
+    margin-block: 1px 5px;
+  }
+  .controls {
+    padding-block: 13px;
+  }
+  .heading {
+    height: 54px;
+  }
+  .topbar {
+    height: 60px;
+  }
+  .panel + .panel {
+    margin-top: 16px;
+  }
+}

@@ -35,7 +35,7 @@ export const presets = [
   {
     title: '基础指令流',
     code: `ADD x1, x2, x3
-SUB x4, x1, x5
+SUB x4, x1, x3
 AND x6, x2, x7
 OR x8, x6, x9
 LW x10, 0(x8)
@@ -82,7 +82,7 @@ export function parseProgram(src: string) {
   const lines: { line: string; index: number }[] = []
   src.split('\n').forEach((s, i) => {
     let line = s.split(/#|;|\/\//)[0].trim()
-    const label = /^([\w.$]+):/.exec(line)
+    const label = /^([a-zA-Z_.$][\w.$]*):/.exec(line)
     if (label) {
       const key = label[1].toLowerCase()
       if (labels.has(key)) throw Error('第 ' + (i + 1) + ' 行 · 重复标签 ' + key)
@@ -180,6 +180,11 @@ export interface Row {
   data: number
   flushed?: boolean
 }
+interface Forward {
+  from: 3 | 4
+  reg: number
+  detail: string
+}
 export interface Frame {
   slots: number[]
   notes: string[]
@@ -187,7 +192,7 @@ export interface Frame {
   memory: Memory
   stall: string
   redirect: string
-  forward: string[]
+  forward: Forward[]
   completed: number
   bubble: boolean
   holds: boolean
@@ -197,7 +202,7 @@ export function simulate(program: Inst[], forwarding = true) {
     frames: Frame[] = []
   const regs = Array.from({ length: 32 }, (_, i) => i * 4)
   const mem: Memory = new Map()
-  ;[42, 24, 12, 0, 100, 64, 0, 0, 0, 0, 123].forEach((val, i) => store(mem, i * 4, val, 4))
+  ;[42, 24, 12, 0, 100, 64, 0, 0, 0, 0, 123, 128].forEach((val, i) => store(mem, i * 4, val, 4))
   let pc = 0,
     completed = 0,
     stop = '',
@@ -216,7 +221,7 @@ export function simulate(program: Inst[], forwarding = true) {
     const notes = Array(5).fill('本周期该阶段空闲。')
     let stall = '',
       redirect = ''
-    const forward: string[] = []
+    const forward: Forward[] = []
     if (w) {
       const { rd } = w.inst
       if (rd) regs[rd] = w.value
@@ -245,7 +250,8 @@ export function simulate(program: Inst[], forwarding = true) {
           const from = m?.inst.rd === reg ? m : w?.inst.rd === reg ? w : null
           if (from) {
             const desc = (from === m ? 'EX/MEM' : 'MEM/WB') + ' → EX · x' + reg + ' = ' + from.value
-            if (!forward.includes(desc)) forward.push(desc)
+            if (!forward.some((f) => f.reg === reg))
+              forward.push({ from: from === m ? 3 : 4, reg, detail: desc })
             return from.value
           }
         }
@@ -257,6 +263,15 @@ export function simulate(program: Inst[], forwarding = true) {
       const { fmt, name, opcode } = def
       e.addr = (x + imm) >>> 0
       e.data = y
+      const operation = def.op
+        .replace('rs2[4:0]', String(y & 31))
+        .replace('rs1', String(x))
+        .replace('rs2', String(y))
+        .replace('imm20', String(imm))
+        .replace('imm', String(imm))
+        .replace('shamt', String(imm))
+        .replace('PC', String(e.pc))
+        .replace('rd ← ', '')
       if (opcode === 3 || opcode === 35)
         notes[2] = '有效地址 = ' + x + ' + (' + imm + ') = ' + hex(e.addr) + '。'
       else if (fmt === 'B' || name === 'JAL' || name === 'JALR') {
@@ -272,23 +287,27 @@ export function simulate(program: Inst[], forwarding = true) {
             stop = '目标地址未对齐或超出程序，停止取指。'
           }
         }
-        notes[2] = jump ? redirect : '分支条件不成立，继续顺序执行。'
+        notes[2] =
+          (fmt === 'B' ? operation.split(':')[0].slice(3) + '，' : '') +
+          (jump ? redirect : '分支条件不成立，继续顺序执行。')
       } else if (opcode === 115) {
         pc = -1
         stop = '遇到 ' + name + '，停止取指。'
         notes[2] = redirect = stop
       } else
         notes[2] =
-          opcode === 15 ? '顺序访存，无待完成的访存请求。' : def.op + '，计算结果为 ' + e.value + '。'
+          opcode === 15
+            ? '顺序访存，无待完成的访存请求。'
+            : operation + '，结果为 ' + e.value + '（' + hex(e.value) + '）。'
     }
     if (redirect) {
       if (f) {
         f.flushed = true
-        notes[0] = '跳转发生，取消本条指令。'
+        notes[0] = '控制流改变，取消本条指令。'
       }
       if (d) {
         d.flushed = true
-        notes[1] = '跳转发生，取消本条指令。'
+        notes[1] = '控制流改变，取消本条指令。'
       }
     } else if (d) {
       const dep = [e, m].find(
@@ -320,9 +339,13 @@ export function simulate(program: Inst[], forwarding = true) {
       holds,
     })
     const [fi, di, ei, mi] = slots
+    if (frames.length === 160) {
+      if (redirect || stall || fi >= 0 || di >= 0 || ei >= 0 || mi >= 0 || program[pc / 4])
+        stop = '演示上限为 160 周期，已暂停。请检查循环条件。'
+      break
+    }
     slots = redirect ? [fetch(), -1, -1, ei, mi] : stall ? [fi, di, -1, ei, mi] : [fetch(), fi, di, ei, mi]
   }
-  if (slots.some((n) => n >= 0)) stop = '演示上限为 160 周期，已暂停。请检查循环条件。'
   return { rows, frames, stop, stalls: count }
 }
 export type Simulation = ReturnType<typeof simulate>

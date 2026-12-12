@@ -7,7 +7,6 @@ import {
   Check,
   CircleHelp,
   Clock3,
-  CodeXml,
   Cpu,
   Gauge,
   Layers3,
@@ -31,6 +30,7 @@ interface Props {
   edit: (s: string) => void
   index: number
   seek: (index: number) => void
+  helpOpen: boolean
   forwarding: boolean
   setForwarding: (on: boolean) => void
   showInst: (inst: Inst) => void
@@ -210,9 +210,9 @@ function StageInfo({
       <p className="explain">{frame.notes[stage]}</p>
       {stage === 2 &&
         frame.forward.map((x) => (
-          <div key={x} className="ok">
+          <div key={x.reg} className="ok">
             <Zap size={16} />
-            数据前递 <code>{x}</code>
+            数据前递 <code>{x.detail}</code>
           </div>
         ))}
       {row && (
@@ -248,9 +248,9 @@ function Status({ sim, index, openRegs }: { sim: Simulation; index: number; open
           {f.stall && <p className="warning">数据冒险 · {f.stall}</p>}
           {f.redirect && <p className="warning">控制冒险 · {f.redirect}</p>}
           {f.forward.map((x) => (
-            <div className="ok" key={x}>
+            <div className="ok" key={x.reg}>
               <ArrowRightLeft size={16} />
-              数据前递 <code>{x}</code>
+              数据前递 <code>{x.detail}</code>
             </div>
           ))}
           {f.notes.map((x, n) =>
@@ -291,6 +291,7 @@ export function Pipeline({
   edit,
   index,
   seek,
+  helpOpen,
   forwarding,
   setForwarding,
   showInst,
@@ -316,14 +317,14 @@ export function Pipeline({
     setDialog(id)
   }
   useEffect(() => {
-    if (!running) return
+    if (!running || helpOpen) return
     if (index === total - 1) {
       play(false)
       return
     }
     const timer = setTimeout(() => seek(index + 1), 1000 / parseFloat(speed))
     return () => clearTimeout(timer)
-  }, [running, index, total, speed, seek])
+  }, [running, index, total, speed, seek, helpOpen])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -392,6 +393,7 @@ export function Pipeline({
           {stages.map(({ id, label }, stage) => {
             const row = sim.rows[frame.slots[stage]]
             const inactive = !row
+            const signal = frame.forward.find((f) => f.from === stage)
             const state =
               stage === 2 && frame.bubble
                 ? '气泡'
@@ -405,9 +407,17 @@ export function Pipeline({
                 data-stage={stage}
                 key={id}
                 className={'stage' + (inactive ? ' idle' : '')}
-                title={'查看' + label + '详情'}
+                title={label + ' · ' + frame.notes[stage]}
                 onClick={() => open(stage)}
               >
+                {signal && (
+                  <span
+                    className={'bypass from-' + stage + (frame.forward.length > 1 ? ' double' : '')}
+                    title={signal.detail}
+                  >
+                    <b>前递 x{signal.reg}</b>
+                  </span>
+                )}
                 <div className="stage-label">
                   <b>{id}</b>
                   {label}
@@ -418,7 +428,11 @@ export function Pipeline({
                   {row ? <Assembly text={row.inst.text} /> : !state ? '空闲' : null}
                 </div>
                 {stage !== 4 && (
-                  <span className="connector">
+                  <span
+                    className={
+                      'connector' + (!row || (stage < 2 && (frame.stall || frame.redirect)) ? ' stopped' : '')
+                    }
+                  >
                     <i />
                   </span>
                 )}

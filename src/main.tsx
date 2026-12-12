@@ -26,8 +26,9 @@ function Guide({ close }: { close: () => void }) {
         </p>
         <h3>对比数据前递与停顿</h3>
         <p>
-          前递把尚未写回的结果直接送到执行级。选择“加载后使用”，观察 LW 在 MEM 结束时才有数据，紧随的 ADD
-          仍需等待一拍。关闭前递后，译码要等到写回周期才能读取新值。分支在 EX 判定，跳转时冲刷 IF 和 ID。
+          前递把尚未写回的结果直接送到执行级。图中回指 EX 的箭头标明前递的寄存器。选择“加载后使用”，观察 LW 在
+          MEM 结束时才有数据，紧随的 ADD 仍需等待一拍。关闭前递后，译码要等到写回周期才能读取新值。分支在 EX
+          判定，跳转时冲刷 IF 和 ID。
         </p>
         <h3>编辑程序</h3>
         <p>
@@ -37,8 +38,8 @@ function Guide({ close }: { close: () => void }) {
         <h3>模型假设</h3>
         <p>
           这是单发射、顺序执行的教学模型。每级一拍，乘除法也占一拍。指令与数据存储分离，寄存器先写后读，存储指令的数据在
-          EX 采样。xN 初值为 4 × N，小端内存地址 0、4、8、16、20、40 的初始字值依次为
-          42、24、12、100、64、123，其余为 0。
+          EX 采样。xN 初值为 4 × N，小端内存地址 0、4、8、16、20、40、44 的初始字值依次为
+          42、24、12、100、64、123、128，其余为 0。
         </p>
         <p>
           未建模缓存、特权级和异常处理。数据允许非对齐访问。ECALL、EBREAK 或无效跳转将停止取指。单次演示最多
@@ -50,6 +51,10 @@ function Guide({ close }: { close: () => void }) {
           rel="noreferrer"
         >
           RISC-V 非特权指令集规范 ↗
+        </a>{' '}
+        ·{' '}
+        <a href="./third-party.txt" target="_blank" rel="noreferrer">
+          第三方许可 ↗
         </a>
       </div>
     </Modal>
@@ -60,7 +65,13 @@ function App() {
   const [source, update] = useState(presets[0].code)
   const [index, seek] = useState(4)
   const [on, toggle] = useState(true)
-  const [dark, theme] = useState(() => localStorage.getItem('theme') === 'dark')
+  const [dark, theme] = useState(() => {
+    try {
+      return localStorage.getItem('theme') === 'dark'
+    } catch {
+      return false
+    }
+  })
   const [info, show] = useState<Inst | null>(null)
   const [input, setInput] = useState(() => assemble('ADD x1, x2, x3'))
   const [guide, help] = useState(false)
@@ -84,7 +95,11 @@ function App() {
   }, [tab])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.setItem('theme', dark ? 'dark' : 'light')
+    try {
+      localStorage.setItem('theme', dark ? 'dark' : 'light')
+    } catch {
+      /* Storage is optional. */
+    }
   }, [dark])
   const edit = (s: string) => {
     update(s)
@@ -150,6 +165,7 @@ function App() {
             sim={sim}
             index={cycle}
             seek={seek}
+            helpOpen={guide}
             forwarding={on}
             setForwarding={(v) => {
               toggle(v)

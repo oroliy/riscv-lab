@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useId } from 'react'
 // Coordinates on the projected chip surface, with positive depth towards the viewer.
 const seq = (n: number) => Array.from({ length: n }, (_, i) => i)
 const colors = [
@@ -11,7 +11,8 @@ const colors = [
 const iso = (y: number) => 'matrix(.86 .455 -.86 .455 100 ' + y + ')'
 export const Chip = memo(function Chip({ stage: i }: { stage: number }) {
   const [dark, base, light, pale, edge] = colors[i]
-  const id = (s: string) => 'chip' + i + s
+  const prefix = useId()
+  const id = (s: string) => prefix + s
   const fill = (s: string) => 'url(#' + id(s) + ')'
   const gradient = (key: string, stops: string[], vertical = false) => (
     <linearGradient id={id(key)} x2={vertical ? '.25' : '1'} y2={vertical ? '1' : '0'}>
@@ -181,7 +182,7 @@ export const Chip = memo(function Chip({ stage: i }: { stage: number }) {
                 stroke={dark}
               />
             ))}
-            <path d="M-38 -32l14 63 23 23-14-63Z" fill={base} />
+            <path d="M38 -32l-14 63 23 23 14-63Z" fill={base} />
             <path d="M-24 31H24L47 54H-1Z" fill={fill('color')} />
             <path
               d="M-38 -32H-9L0 -20 9 -32H38L24 31H-24Z"
